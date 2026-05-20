@@ -1,0 +1,5 @@
+model,rouge1,rouge2,rougeL,mean_latency_sec
+t5-small,0.3004,0.0974,0.201,3.864
+distilbart-xsum-12-1,0.2332,0.0611,0.1623,35.6292
+distilbart-cnn-12-6,0.3546,0.1363,0.2546,18.4195
+distilbart-cnn-6-6,0.3312,0.1263,0.2245,39.3513
