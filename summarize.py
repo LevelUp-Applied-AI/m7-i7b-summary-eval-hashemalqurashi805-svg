@@ -9,9 +9,10 @@ deliverable. Write it by hand based on the metrics produced by main().
 
 import json
 import os
-
 import pandas as pd
-
+import torch
+from transformers import pipeline, AutoTokenizer, AutoModelForSeq2SeqLM
+from rouge_score import rouge_scorer
 
 # -- Helpers (provided — do NOT modify) --------------------------------------
 
@@ -36,8 +37,21 @@ def _output_path() -> str:
 
 def build_summarizer(model_name: str):
     """Construct a Hugging Face summarization pipeline."""
-    # TODO: build a summarization pipeline using the given model name (same as the drill)
-    raise NotImplementedError("build_summarizer not implemented")
+    print(f"[INFO] Initializing pipeline for model: {model_name}")
+    
+    # تحسين الأداء: استخدام الـ GPU إن وجدت، وإلا الـ CPU
+    device = 0 if torch.cuda.is_available() else -1
+    
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    model = AutoModelForSeq2SeqLM.from_pretrained(model_name)
+    
+    summ_pipeline = pipeline(
+        "summarization",
+        model=model,
+        tokenizer=tokenizer,
+        device=device
+    )
+    return summ_pipeline
 
 
 def summarize_one(summ, text: str, max_length: int = 120, min_length: int = 30) -> str:
@@ -47,8 +61,15 @@ def summarize_one(summ, text: str, max_length: int = 120, min_length: int = 30) 
     Use do_sample=False, num_beams=4. Return the summary STRING from
     [0]["summary_text"].
     """
-    # TODO: invoke the pipeline with deterministic generation parameters (no sampling, beam search) and return the summary string
-    raise NotImplementedError("summarize_one not implemented")
+    outputs = summ(
+        text,
+        max_length=max_length,
+        min_length=min_length,
+        do_sample=False,
+        num_beams=4,
+        truncation=True
+    )
+    return outputs[0]["summary_text"]
 
 
 # -- Task 2: ROUGE -----------------------------------------------------------
@@ -62,9 +83,16 @@ def compute_rouge(pred: str, ref: str) -> dict:
 
     Returns {"rouge1": float, "rouge2": float, "rougeL": float}, all F1.
     """
-    # TODO: build a stemming-enabled ROUGE scorer over the three metric variants
-    # TODO: score the (reference, predicted) pair and return F1 measures only (note argument order)
-    raise NotImplementedError("compute_rouge not implemented")
+    scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
+    
+    # المرجع أولاً ثم التوقع كما هو مطلوب تماماً بالتعليقات
+    scores = scorer.score(ref, pred)
+    
+    return {
+        "rouge1": scores['rouge1'].fmeasure,
+        "rouge2": scores['rouge2'].fmeasure,
+        "rougeL": scores['rougeL'].fmeasure
+    }
 
 
 # -- Task 3: Evaluate over the corpus ----------------------------------------
@@ -85,10 +113,55 @@ def evaluate_summaries(summ, articles_df: pd.DataFrame, refs_df: pd.DataFrame) -
 
     Joins articles_df and refs_df on article_id.
     """
-    # TODO: merge the two DataFrames on article_id
-    # TODO: iterate, summarize each article, compute ROUGE vs. reference
-    # TODO: aggregate (mean across summaries) and return the dict
-    raise NotImplementedError("evaluate_summaries not implemented")
+    print("[INFO] Starting merge and evaluation harness...")
+    
+    # 1. دمج الـ DataFrames بناءً على article_id
+    merged_df = pd.merge(articles_df, refs_df, on="article_id")
+    
+    predictions_list = []
+    total_r1, total_r2, total_rl = 0.0, 0.0, 0.0
+    n = len(merged_df)
+    
+    # 2. التكرار وحساب المقاييس لكل صف
+    for idx, row in merged_df.iterrows():
+        # تحويل الـ id إلى string/int حسب طبيعته لضمان الاتساق
+        art_id = row['article_id']
+        text_content = row['text']
+        ref_summary = row['reference_summary']
+        
+        # توليد الملخص
+        pred_summary = summarize_one(summ, text_content)
+        
+        # حساب نقاط ROUGE للمثال الحالي
+        row_metrics = compute_rouge(pred_summary, ref_summary)
+        
+        # تجميع التقييمات الإجمالية لحساب المتوسط لاحقاً
+        total_r1 += row_metrics["rouge1"]
+        total_r2 += row_metrics["rouge2"]
+        total_rl += row_metrics["rougeL"]
+        
+        # بناء القاموس الخاص بالصف الحالي وحفظه في القائمة
+        predictions_list.append({
+            "article_id": art_id,
+            "reference_summary": ref_summary,
+            "predicted_summary": pred_summary,
+            "rouge1": row_metrics["rouge1"],
+            "rouge2": row_metrics["rouge2"],
+            "rougeL": row_metrics["rougeL"]
+        })
+        
+    # 3. حساب المتوسط الإجمالي (Mean across summaries)
+    mean_r1 = total_r1 / n if n > 0 else 0.0
+    mean_r2 = total_r2 / n if n > 0 else 0.0
+    mean_rl = total_rl / n if n > 0 else 0.0
+    
+    return {
+        "rouge1": mean_r1,
+        "rouge2": mean_r2,
+        "rougeL": mean_rl,
+        "n": n,
+        "predictions": predictions_list
+    }
 
 
 # -- Task 4: Orchestrate -----------------------------------------------------
